@@ -245,6 +245,18 @@ function stubData(overrides?: Partial<Record<string, unknown>>) {
         contentBase64: "JVBER...",
       },
     }),
+    downloadStudentPhoto: vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        scope: "student",
+        family: { id: 828, name: "Anne Roudier-Boivin" },
+        student: { id: 1154, name: "Antonin BOIVIN" },
+        photoUrl: "https://doc1.ecoledirecte.com/PhotoEleves/demo.jpg",
+        mimeType: "image/jpeg",
+        contentLength: 6,
+        contentBase64: "/9j/4AAQ",
+      },
+    }),
     // ── Teacher stubs ──────────────────────────────────────────
     listTeacherMessages: vi.fn().mockResolvedValue({
       ok: true,
@@ -633,6 +645,20 @@ describe("MCP data tools", () => {
       documentId: 1373,
       category: "notes",
     });
+  });
+
+  it("registers download_student_photo and returns the picture as an image block", async () => {
+    const server = stubServer();
+    const data = stubData();
+    registerDataTools(server as any, data as any);
+
+    const result = await server.handlers.get("download_student_photo")!({ studentId: 1154 });
+
+    expect(result.isError).toBe(false);
+    expect(result.content[0].text).toContain("Downloaded the photo of Antonin BOIVIN");
+    expect(result.content[0].text).not.toContain("/9j/4AAQ");
+    expect(result.content[1]).toEqual({ type: "image", data: "/9j/4AAQ", mimeType: "image/jpeg" });
+    expect(data.downloadStudentPhoto).toHaveBeenCalledWith({ studentId: 1154 });
   });
 
   it("registers list_family_invoices and formats the summary", async () => {

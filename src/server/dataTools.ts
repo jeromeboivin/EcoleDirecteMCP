@@ -91,6 +91,12 @@ const cahierDeTextesAttachmentQuerySchema = {
   attachmentIndex: z.number().int().min(0),
 };
 
+const studentPhotoQuerySchema = {
+  accountId: z.number().int().positive().optional(),
+  studentId: z.number().int().positive().optional(),
+  classId: z.number().int().positive().optional(),
+};
+
 const familyDocumentDownloadQuerySchema = {
   accountId: z.number().int().positive().optional(),
   documentId: z.number().int().positive(),
@@ -282,6 +288,17 @@ export function registerDataTools(server: McpServer, data: EdDataService): void 
       log("info", "download_family_document tool invoked");
       const result = await data.downloadFamilyDocument(args);
       return resultForFamilyDocumentDownload(result);
+    }),
+  );
+
+  server.tool(
+    "download_student_photo",
+    "Download a student's photo as an image. Family accounts: pass studentId (and accountId if needed). Teacher or personnel accounts: pass both classId and studentId (see get_teacher_class_students). Returns the picture itself plus its metadata.",
+    studentPhotoQuerySchema,
+    async (args) => serialize(async () => {
+      log("info", "download_student_photo tool invoked");
+      const result = await data.downloadStudentPhoto(args);
+      return resultForStudentPhoto(result);
     }),
   );
 
@@ -727,6 +744,19 @@ function resultForFamilyDocumentDownload(result: Awaited<ReturnType<EdDataServic
   const fileLabel = result.data.fileName ?? result.data.label ?? `document ${result.data.documentId}`;
   const summary = `Downloaded ${result.data.category} document "${fileLabel}" for ${result.data.family.name}.`;
   return successResult(summary, result.data);
+}
+
+function resultForStudentPhoto(result: Awaited<ReturnType<EdDataService["downloadStudentPhoto"]>>) {
+  if (!result.ok) return failureResult(result);
+  const { contentBase64, ...metadata } = result.data;
+  const summary = `Downloaded the photo of ${result.data.student.name} (${result.data.mimeType}, ${result.data.contentLength} bytes).`;
+  return {
+    content: [
+      { type: "text" as const, text: `${summary}\n\n${JSON.stringify(metadata, null, 2)}` },
+      { type: "image" as const, data: contentBase64, mimeType: result.data.mimeType },
+    ],
+    isError: false,
+  };
 }
 
 function resultForFamilyInvoices(result: Awaited<ReturnType<EdDataService["listFamilyInvoices"]>>) {

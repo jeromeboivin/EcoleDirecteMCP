@@ -16,6 +16,7 @@ Local [Model Context Protocol](https://modelcontextprotocol.io/) server (stdio) 
 - **Student messagerie** — lists student-level messages through the authenticated `eleves/{id}/messages.awp` route.
 - **Student notes** — returns period summaries and grade rows through the authenticated `eleves/{id}/notes.awp` route.
 - **Student profile** — returns student identity and class metadata through the authenticated `eleves/{id}.awp` route.
+- **Student photo download** — `download_student_photo` fetches a student's picture from the `PhotoEleves` URL exposed by the profile (family accounts: `studentId`) or the class roster (teacher/personnel accounts: `classId` + `studentId`) and returns it as an image. The photo host needs no session, so cookies and tokens are never sent to it; only https `*.ecoledirecte.com` URLs are fetched.
 - **Cahier de textes** — returns homework grouped by day through the authenticated `Eleves/{id}/cahierdetexte.awp` route.
 - **Cahier de textes detail** — returns decoded homework content, lesson content, and typed attachment metadata for a selected day through the authenticated `Eleves/{id}/cahierdetexte/{date}.awp` route.
 - **Cahier de textes attachment download** — downloads a selected homework or lesson attachment when the day-detail payload exposes either a direct file URL or telechargement-backed file identifiers.

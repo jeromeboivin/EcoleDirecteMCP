@@ -72,6 +72,7 @@ import {
   type MessagesPayload,
 } from "../api/messages.js";
 import { normalizeNotesResponse, type NotesPayload } from "../api/notes.js";
+import { PHOTO_REFERER, resolvePhotoUrl } from "../api/photo.js";
 import {
   normalizeStudentProfileResponse,
   type StudentProfilePayload,
@@ -178,6 +179,16 @@ export interface StudentProfileQuery {
   accountId?: number;
   studentId?: number;
   schoolYear?: string;
+}
+
+export interface StudentPhotoQuery {
+  accountId?: number;
+  studentId?: number;
+  /**
+   * Teacher / personnel accounts: class whose roster holds the student.
+   * When set, the photo is read from that roster instead of the family profile.
+   */
+  classId?: number;
 }
 
 export interface StudentCahierDeTextesQuery {
@@ -485,6 +496,18 @@ export interface StudentProfileResult extends StudentProfilePayload {
   family: FamilyChoice;
   student: StudentChoice;
   selectedSchoolYear?: string;
+}
+
+export interface StudentPhotoResult {
+  scope: "student" | "class";
+  student: { id: number; name: string };
+  family?: FamilyChoice;
+  teacher?: TeacherChoice;
+  class?: ClassChoice;
+  photoUrl: string;
+  mimeType: string;
+  contentLength: number;
+  contentBase64: string;
 }
 
 export interface StudentCahierDeTextesResult extends CahierDeTextesPayload {
@@ -1025,6 +1048,109 @@ export class EdDataService {
         ...(selectedSchoolYear ? { selectedSchoolYear } : {}),
       },
     };
+  }
+
+  async downloadStudentPhoto(query: StudentPhotoQuery = {}): Promise<DataResult<StudentPhotoResult>> {
+    let scope: StudentPhotoResult["scope"];
+    let owner: Pick<StudentPhotoResult, "family" | "teacher" | "class">;
+    let student: StudentPhotoResult["student"];
+    let rawPhoto: string | undefined;
+
+    if (query.classId !== undefined) {
+      if (query.studentId === undefined) {
+        return this.failure("studentId is required together with classId.", true);
+      }
+      const roster = await this.getTeacherClassStudents({
+        classId: query.classId,
+        ...(query.accountId !== undefined ? { accountId: query.accountId } : {}),
+      });
+      if (!roster.ok) return roster;
+
+      const entry = roster.data.students.find((candidate) => candidate.id === query.studentId);
+      if (!entry) {
+        return this.failure(
+          `Student ${query.studentId} is not in class ${query.classId}. Use get_teacher_class_students to list the roster first.`,
+          true,
+        );
+      }
+      scope = "class";
+      owner = { teacher: roster.data.teacher, class: roster.data.class };
+      student = { id: entry.id, name: entry.name };
+      rawPhoto = entry.photo;
+    } else {
+      const profile = await this.getStudentProfile({
+        ...(query.studentId !== undefined ? { studentId: query.studentId } : {}),
+        ...(query.accountId !== undefined ? { accountId: query.accountId } : {}),
+      });
+      if (!profile.ok) return profile;
+
+      scope = "student";
+      owner = { family: profile.data.family };
+      student = { id: profile.data.id, name: profile.data.fullName };
+      rawPhoto = profile.data.photoUrl;
+    }
+
+    if (!rawPhoto) {
+      return this.failure(`No photo is available for ${student.name}.`, true);
+    }
+    const photoUrl = resolvePhotoUrl(rawPhoto);
+    if (!photoUrl) {
+      return this.failure(
+        `Refusing to download the photo of ${student.name}: its URL is not an https EcoleDirecte address.`,
+        true,
+      );
+    }
+
+    try {
+      // Photos are public (opaque path, no session needed): fetch without the
+      // session cookies / token so they are never sent to the photo host.
+      const download = await fetch(photoUrl, {
+        headers: {
+          Accept: "image/*,*/*;q=0.8",
+          Referer: PHOTO_REFERER,
+          "User-Agent": PHOTO_USER_AGENT,
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(PHOTO_FETCH_TIMEOUT_MS),
+      });
+      if (!download.ok) {
+        return this.failure(`Photo download failed with HTTP ${download.status}.`, true);
+      }
+
+      const mimeType = (download.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+      if (!mimeType.startsWith("image/")) {
+        return this.failure(
+          `Photo download returned ${mimeType || "an unknown content type"} instead of an image.`,
+          true,
+        );
+      }
+
+      const bytes = Buffer.from(await download.arrayBuffer());
+      if (bytes.length === 0) {
+        return this.failure(`Photo download for ${student.name} returned an empty file.`, true);
+      }
+      if (bytes.length > PHOTO_MAX_BYTES) {
+        return this.failure(`Photo is too large (${bytes.length} bytes, limit ${PHOTO_MAX_BYTES}).`, true);
+      }
+
+      return {
+        ok: true,
+        data: {
+          scope,
+          student,
+          ...owner,
+          photoUrl,
+          mimeType,
+          contentLength: bytes.length,
+          contentBase64: bytes.toString("base64"),
+        },
+      };
+    } catch (error) {
+      return this.failure(
+        `Photo download failed: ${error instanceof Error ? error.message : String(error)}`,
+        true,
+      );
+    }
   }
 
   async getStudentCahierDeTextes(
@@ -3063,6 +3189,10 @@ function fileNameFromDisposition(value: string | null): string | undefined {
   const simpleMatch = /filename="?([^";]+)"?/i.exec(value);
   return simpleMatch?.[1] ? simpleMatch[1] : undefined;
 }
+
+const PHOTO_FETCH_TIMEOUT_MS = 30_000;
+const PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+const PHOTO_USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36";
 
 /** Days of timetable fetched when the caller gives no explicit window. */
 const EMPLOI_DU_TEMPS_DEFAULT_DAYS = 7;
